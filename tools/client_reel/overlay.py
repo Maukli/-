@@ -100,7 +100,31 @@ def ease(p):
     p = max(0.0, min(1.0, p)); return 1 - (1 - p) ** 3
 
 
+def blur_people(frame, t, cfg):
+    """Посторонние на заднем плане: размытие прямоугольника с мягким краем. box в пикселях 1080x1920."""
+    from PIL import ImageFilter
+    for b in cfg.get('blur', []):
+        if b['t0'] <= t < b['t1']:
+            x0, y0, x1, y1 = b['box']
+            m = Image.new('L', frame.size, 0); ImageDraw.Draw(m).rounded_rectangle([x0, y0, x1, y1], 40, fill=255)
+            m = m.filter(ImageFilter.GaussianBlur(18))
+            if b.get('protect', True):  # главного героя не размываем: маска фигуры MediaPipe, с запасом по краю
+                import os
+                from PIL import ImageChops
+                sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'content', 'carousels', 'img'))
+                import glow
+                small = frame.convert('RGB').resize((540, 960))
+                mask, _ = glow.pose(small)
+                if mask is not None:
+                    sm = Image.fromarray((mask.clip(0, 1) * 255).astype('uint8')).resize(frame.size, Image.BILINEAR)
+                    sm = sm.point(lambda v: 255 if v > 60 else 0).filter(ImageFilter.MaxFilter(31)).filter(ImageFilter.GaussianBlur(10))
+                    m = ImageChops.subtract(m, sm)
+            frame = Image.composite(frame.filter(ImageFilter.GaussianBlur(b.get('r', 16))), frame, m)
+    return frame
+
+
 def compose(frame, t, cfg, cache):
+    frame = blur_people(frame, t, cfg)
     for kind, items in (('pill', cfg.get('pills', [])), ('card', cfg.get('cards', []))):
         for i, it in enumerate(items):
             if not (it['t0'] <= t < it['t1']):
